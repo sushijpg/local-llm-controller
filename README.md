@@ -17,3 +17,7 @@ Use Python 3.10+ on Windows, with WSL and Visual Studio developer tools as neede
 This is a research prototype, not a secure sandbox. Model-directed shell commands execute with the user's privileges and may escape the workspace; use an isolated disposable environment, no sensitive files or credentials, and do not expose the HTTP service to other users. Historical snapshots contain machine-specific configuration. Model behavior and end-to-end functionality are not guaranteed. No model weight fine-tuning is claimed.
 
 The example expression evaluator is an experimental generated output, not a proven successful benchmark; its original AST operator enum has a visibility-related compilation issue.
+
+## Experimental v7: web search
+
+`controller_v7.py` adds agent-selected public web searches using DDGS (default, no API key) or the optional Brave Search API. Qwen synthesizes the retrieved snippets locally. See [setup and limitations](docs/web-search.md). Install `requirements-v7.txt` before running the new controller. Version 6.5 remains unchanged. Live validation is pending.
