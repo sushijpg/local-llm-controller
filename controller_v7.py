@@ -1259,13 +1259,9 @@ def filtered_tools(names: set[str]) -> list[dict[str, Any]]:
     ]
 
 
-def compact_file_recovery_tools() -> list[dict[str, Any]]:
-    """
-    A deliberately tiny file-writing surface used only after llama-server
-    rejects a malformed/oversized tool call. The normal tool set remains
-    unchanged for ordinary turns.
-    """
-    tools = copy.deepcopy(filtered_tools({"write_files", "append_file"}))
+def compact_recovery_tools() -> list[dict[str, Any]]:
+    """Keep relevant tools available after malformed JSON; cap large writes."""
+    tools = copy.deepcopy(TOOLS)
 
     for tool in tools:
         fn = tool.get("function", {})
@@ -1276,7 +1272,8 @@ def compact_file_recovery_tools() -> list[dict[str, Any]]:
                 "RECOVERY WRITE: overwrite exactly one text/source file with a SMALL chunk. "
                 f"Content must be <= {COMPACT_RECOVERY_FILE_CHARS} characters. "
                 "Do not emit giant generated tables, byte arrays, or mechanically expanded data. "
-                "If the full file is larger, write only the first coherent chunk now and use append_file later."
+                "For new files, write one coherent chunk and append later if needed. "
+                "For existing files, prefer a small targeted replacement; do not truncate them."
             )
             params = fn["parameters"]
             files_schema = params["properties"]["files"]
@@ -1399,7 +1396,10 @@ TOOLS AND ENVIRONMENTS
   such as git, gcc/make, Ruby/Rails, Docker, Python, Node, test runners, curl, tshark, database CLIs,
   and future tools without needing a special controller workflow for each one.
 - Backends are windows, msvc, wsl, and auto. Choose from command/project evidence and actual errors.
-  Do not assume a language implies one backend.
+  Do not assume a language implies one backend. When backend=wsl, you are already in Linux:
+  run Linux commands directly, without a wsl prefix.
+- Preserve the real exit status of compilation, execution and tests. Do not append "|| true"
+  or otherwise mask verification failures; report failed checks honestly.
 - Shell inspection commands such as ls, dir, cat, grep, head, tail, find, and similar commands are
   allowed when useful. Dedicated file tools are often cleaner for source editing but are not mandatory
   for observation.
@@ -2179,18 +2179,17 @@ def call_model(messages: list[dict[str, Any]], state: RequestState, tools_enable
     }
 
     if tools_enabled:
+        available_tools = compact_recovery_tools() if state.small_json_retry_once else TOOLS
+        if not PROCESSES:
+            available_tools = [
+                t for t in available_tools
+                if t.get("function", {}).get("name") not in {"poll_process", "stop_process"}
+            ]
+        kwargs["tools"] = available_tools
         if state.small_json_retry_once:
             kwargs["max_tokens"] = COMPACT_RECOVERY_MAX_TOKENS
-            kwargs["tools"] = compact_file_recovery_tools()
             kwargs["tool_choice"] = "required"
         else:
-            available_tools = TOOLS
-            if not PROCESSES:
-                available_tools = [
-                    t for t in TOOLS
-                    if t.get("function", {}).get("name") not in {"poll_process", "stop_process"}
-                ]
-            kwargs["tools"] = available_tools
             kwargs["tool_choice"] = "required" if state.force_action_once else "auto"
 
     if state.force_no_reasoning_once:
@@ -2242,12 +2241,13 @@ def run_agent(session_id: str, user_message: str) -> dict[str, Any]:
         force_instruction = ""
         if state.small_json_retry_once:
             force_instruction = (
-                "RECOVERY: llama-server rejected your previous tool arguments because the file payload "
-                "was malformed or too large. You now have ONLY compact write/append tools. "
-                f"Make exactly one useful file write of <= {COMPACT_RECOVERY_FILE_CHARS} characters. "
-                "Do NOT encode the file as a huge list of decimal bytes, character codes, repeated literals, "
-                "or other mechanically expanded data. Use a compact implementation. If the real file must be "
-                "larger, write one coherent first chunk now; you can append more on later turns."
+                "RECOVERY: llama-server rejected your previous tool arguments as malformed JSON. "
+                "The rejected call did not execute. Retry one relevant action with short, valid JSON; "
+                "use read_file, exec_command, replace_in_file, web_search or another appropriate tool. "
+                "Do not write a file merely because a tool call failed. "
+                f"If writing or appending, keep content <= {COMPACT_RECOVERY_FILE_CHARS} characters. "
+                "Prefer targeted edits for existing files; do not truncate them. "
+                "Keep commands short and use a single backend."
             )
             state.force_no_reasoning_once = True
             state.force_action_once = True
@@ -2312,8 +2312,8 @@ def run_agent(session_id: str, user_message: str) -> dict[str, Any]:
             if malformed_tool_json and state.json_recoveries < MAX_TOOL_JSON_RECOVERIES:
                 state.json_recoveries += 1
                 state.add_event(
-                    "Malformed tool JSON from local model; retrying with a 1200-character single-file "
-                    "write/append surface, 1800-token cap, and no reasoning."
+                    "Malformed tool JSON from local model; retrying the relevant action with compact "
+                    "arguments, limited file writes, a 1800-token cap, and no reasoning."
                 )
                 state.force_no_reasoning_once = True
                 state.small_json_retry_once = True
@@ -2755,7 +2755,9 @@ def run_controller_self_checks() -> None:
     )
     assert content_schema.get("maxLength") == MAX_WRITE_FILE_CHARS
 
-    recovery_tools = compact_file_recovery_tools()
+    recovery_tools = compact_recovery_tools()
+    assert {t["function"]["name"] for t in recovery_tools} == tool_names
+    assert content_schema.get("maxLength") == MAX_WRITE_FILE_CHARS
     recovery_write = next(
         t for t in recovery_tools if t.get("function", {}).get("name") == "write_files"
     )
