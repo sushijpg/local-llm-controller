@@ -10,7 +10,20 @@ Version 6.5 introduced a stateful agent loop, bounded context/history, recovery 
 
 ## Running locally
 
-Use Python 3.10+ on Windows, with WSL and Visual Studio developer tools as needed. Install dependencies with `pip install -r requirements.txt`. Start a compatible local llama.cpp server on `127.0.0.1:8080` with a tool-capable model and a 12288-token context. Review the configuration constants in `controller.py` (workspace, controller home, Visual Studio path and endpoint), create the workspace directory, then run `python controller.py` and open `http://127.0.0.1:8000`.
+The current prototype is **v7** (`controller_v7.py`). Use Python 3.10+ on Windows, with WSL and Visual Studio developer tools as needed.
+
+1. Start a compatible local llama.cpp server on `127.0.0.1:8080` with a tool-capable Qwen model and a 12288-token context.
+2. Review the configuration constants in `controller_v7.py` (workspace, controller home, Visual Studio path and endpoint). Use an isolated workspace.
+3. From the repository root, install dependencies and start the controller:
+
+```powershell
+python -m pip install -r requirements-v7.txt
+python controller_v7.py
+```
+
+4. Open `http://127.0.0.1:8000`. Try a bounded task such as reading a small project or compiling an existing C file.
+
+The earlier `controller.py` is a v6.5 baseline and uses `requirements.txt`. Historical snapshots are retained for reference, not recommended as the current entry point.
 
 ## Safety and limitations
 
